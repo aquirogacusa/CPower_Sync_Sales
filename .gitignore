@@ -1,0 +1,18 @@
+# Environment
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+wheels/
+
+# Data files
+*.csv
+
+# Logs
+*.log
+
+# OS
+Thumbs.db
+.DS_Store
