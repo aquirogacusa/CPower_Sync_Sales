@@ -9,6 +9,7 @@ wheels/
 
 # Data files
 *.csv
+*.xlsx
 
 # Logs
 *.log

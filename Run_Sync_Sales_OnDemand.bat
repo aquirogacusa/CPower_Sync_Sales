@@ -29,7 +29,7 @@ if "%MONTH%"=="" (
 )
 
 :GET_FILE
-set /p FILE_PATH="Ingrese la ruta al archivo CSV (deje en blanco para usar la configuracion por defecto del .env): "
+set /p FILE_PATH="Ingrese la ruta al archivo Excel (CPower_Sales_EndofMonth.xlsx, deje en blanco para usar la configuracion por defecto del .env): "
 
 echo.
 echo Periodo a sincronizar: %YEAR%-%MONTH%
