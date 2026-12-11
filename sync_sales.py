@@ -1006,6 +1006,13 @@ def sync_sales_process(mode, file_path=None, env_path=None, target_year=None, ta
     print("Sync Sales Process finished successfully.")
 
 if __name__ == "__main__":
+    # Flush stdout line-by-line so the redirected log files (daily/monthly .bat)
+    # show progress in real time instead of buffering everything until exit.
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
+
     parser = argparse.ArgumentParser(description="Synchronize CPower Sales (Excel or legacy CSV) to MySQL Database.")
     parser.add_argument("mode", choices=["current_month", "last_month"], help="Run mode for current month or last month closure.")
     parser.add_argument("--file", help="Path to the Sales file: Excel workbook (CPower_Sales_EndofMonth.xlsx) or legacy CSV (optional override).")
