@@ -5,7 +5,6 @@
 __pycache__/
 *.py[cod]
 venv/
-wheels/
 
 # Data files
 *.csv

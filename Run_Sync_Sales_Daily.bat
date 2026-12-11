@@ -6,8 +6,8 @@
 :: ============================================================
 SETLOCAL
 
-SET PYTHON_EXE=C:\AIWorkspace\CPower_Aut\CPower_Sync_Sales\venv\Scripts\python.exe
-SET SCRIPT=C:\AIWorkspace\CPower_Aut\CPower_Sync_Sales\sync_sales.py
+SET PYTHON_EXE=%~dp0venv\Scripts\python.exe
+SET SCRIPT=%~dp0sync_sales.py
 SET LOG=%~dp0sync_sales_daily.log
 
 echo [%DATE% %TIME%] Starting daily sales sync... >> "%LOG%"
