@@ -236,50 +236,99 @@ def build_representative_item_map(item_net):
             rep[(line_code, brand_code)] = (total, item_code)
     return {combo: v[1] for combo, v in rep.items()}
 
-def resolve_representative_items_from_db(cursor, missing_combos):
+def resolve_representative_items_from_db(cursor, missing_combos, target_year, target_month):
     """
-    For (line_code, brand_code) combos that had no sales in the period, finds a
-    representative item from the Materials master, preferring the item with the
-    highest historical net sales in the Sales table. Falls back to the lowest
-    material_code for deterministic results. Returns {combo: item_code}.
+    Resolves (line_code, brand_code) combos that had no sales in the period:
+      1) Items of that exact line/brand in Materials, ranked by historical
+         net sales (all-time), tie -> lowest material_code.
+      2) If the line/brand pair has no items in Materials, falls back to the
+         brand: items of that brand (any line) ranked by their net sales of
+         the last 12 months ending at the target period, tie -> lowest code.
+    Returns ({combo: item_code}, {combo: 'line' | 'brand'}).
     """
     resolved = {}
+    source = {}
     if not missing_combos:
-        return resolved
+        return resolved, source
 
     combos = sorted(missing_combos)
+
+    # ---- Level 1: exact line/brand items in Materials ----
     line_codes = sorted(set(c[0] for c in combos if c[0]))
-    if not line_codes:
-        return resolved
-
-    ph = ','.join(['%s'] * len(line_codes))
-    cursor.execute(
-        f"SELECT line_code, brand_code, material_code FROM Materials WHERE line_code IN ({ph})",
-        tuple(line_codes)
-    )
-    candidates = {}
-    for line_code, brand_code, material_code in cursor.fetchall():
-        candidates.setdefault((line_code, brand_code), []).append(material_code)
-
-    all_items = sorted({m for lst in candidates.values() for m in lst})
-    hist = {}
-    if all_items:
-        ph2 = ','.join(['%s'] * len(all_items))
+    if line_codes:
+        ph = ','.join(['%s'] * len(line_codes))
         cursor.execute(
-            f"SELECT material_code, SUM(Net_Sales) FROM Sales WHERE material_code IN ({ph2}) GROUP BY material_code",
-            tuple(all_items)
+            f"SELECT line_code, brand_code, material_code FROM Materials WHERE line_code IN ({ph})",
+            tuple(line_codes)
         )
-        hist = dict(cursor.fetchall())
+        candidates = {}
+        for line_code, brand_code, material_code in cursor.fetchall():
+            candidates.setdefault((line_code, brand_code), []).append(material_code)
 
-    for combo in combos:
-        items = sorted(candidates.get(combo, []))
-        if not items:
-            continue
-        # max() returns the first element reaching the top key; iterating the
-        # sorted (ascending) list makes ties resolve to the lowest code.
-        resolved[combo] = max(items, key=lambda m: (hist.get(m) or 0.0,))
+        all_items = sorted({m for lst in candidates.values() for m in lst})
+        hist = {}
+        if all_items:
+            ph2 = ','.join(['%s'] * len(all_items))
+            cursor.execute(
+                f"SELECT material_code, SUM(Net_Sales) FROM Sales WHERE material_code IN ({ph2}) GROUP BY material_code",
+                tuple(all_items)
+            )
+            hist = dict(cursor.fetchall())
 
-    return resolved
+        for combo in combos:
+            items = sorted(candidates.get(combo, []))
+            if not items:
+                continue
+            # max() returns the first element reaching the top key; iterating the
+            # sorted (ascending) list makes ties resolve to the lowest code.
+            resolved[combo] = max(items, key=lambda m: (hist.get(m) or 0.0,))
+            source[combo] = 'line'
+
+    # ---- Level 2: brand items ranked by the last 12 months of sales ----
+    remaining = [c for c in combos if c not in resolved]
+    if remaining:
+        brand_codes = sorted(set(c[1] for c in remaining if c[1]))
+        if brand_codes:
+            ph = ','.join(['%s'] * len(brand_codes))
+            cursor.execute(
+                f"SELECT brand_code, material_code FROM Materials WHERE brand_code IN ({ph})",
+                tuple(brand_codes)
+            )
+            brand_items = {}
+            for brand_code, material_code in cursor.fetchall():
+                brand_items.setdefault(brand_code, []).append(material_code)
+
+            all_items = sorted({m for lst in brand_items.values() for m in lst})
+            hist12 = {}
+            if all_items:
+                # 12 (Year_, Month_) pairs ending at the target period
+                months = []
+                y, m = target_year, target_month
+                for _ in range(12):
+                    months.append((y, m))
+                    m -= 1
+                    if m == 0:
+                        m = 12
+                        y -= 1
+                row_ph = ','.join(['(%s,%s)'] * len(months))
+                flat = [v for pair in months for v in pair]
+                ph_items = ','.join(['%s'] * len(all_items))
+                cursor.execute(
+                    f"SELECT material_code, SUM(Net_Sales) FROM Sales "
+                    f"WHERE material_code IN ({ph_items}) AND (Year_, Month_) IN ({row_ph}) "
+                    f"GROUP BY material_code",
+                    tuple(all_items + flat)
+                )
+                hist12 = dict(cursor.fetchall())
+
+            for combo in remaining:
+                items = sorted(brand_items.get(combo[1], []))
+                if not items:
+                    continue
+                resolved[combo] = max(items, key=lambda m: (hist12.get(m) or 0.0,))
+                source[combo] = 'brand'
+
+    return resolved, source
 
 def sync_sales_process(mode, file_path=None, env_path=None, target_year=None, target_month=None, dry_run=False):
     # Establish connection
@@ -742,12 +791,15 @@ def sync_sales_process(mode, file_path=None, env_path=None, target_year=None, ta
         conn.close()
         sys.exit(1)
 
-    # Resolve budget combos that had no sales in the period using the Materials master
+    # Resolve budget combos that had no sales in the period using the master data
     db_resolved = {}
+    db_source = {}
     if budget_missing:
         cursor = conn.cursor()
         try:
-            db_resolved = resolve_representative_items_from_db(cursor, budget_missing)
+            db_resolved, db_source = resolve_representative_items_from_db(
+                cursor, budget_missing, target_year, target_month
+            )
         finally:
             cursor.close()
         if db_resolved:
@@ -808,13 +860,17 @@ def sync_sales_process(mode, file_path=None, env_path=None, target_year=None, ta
 
     # Representative item mapping audit trail
     if is_excel and rep_map:
+        src_tag = {combo: ('[materials line/brand]' if s == 'line' else '[brand sales 12m]') for combo, s in db_source.items()}
         print("Representative item map (line_code | brand_code -> item_code):")
         for combo in sorted(rep_map):
-            print(f"  {combo[0]} | {combo[1]} -> {rep_map[combo]}")
+            print(f"  {combo[0]} | {combo[1]} -> {rep_map[combo]} {src_tag.get(combo, '')}")
+        brand_resolved = sum(1 for s in db_source.values() if s == 'brand')
+        line_resolved = len(db_resolved) - brand_resolved
         log_job_message(
             log_conn,
             f"Budget representative items: {len(rep_map)} line/brand combos resolved "
-            f"({len(rep_map) - len(db_resolved)} from sales of the period, {len(db_resolved)} from Materials master)."
+            f"({len(rep_map) - len(db_resolved)} from sales of the period, "
+            f"{line_resolved} from Materials master, {brand_resolved} from brand sales of the last 12 months)."
         )
 
     # Start database transaction
