@@ -3,6 +3,22 @@
 Esta guía actualiza el agente **en el lugar** (misma carpeta, mismo venv, mismo .env),
 usando GitHub como fuente. No requiere copiar archivos a mano.
 
+> **Nota sobre el venv y OneDrive:** el entorno virtual (`venv/`) contiene archivos
+> `.exe` que OneDrive corporativo no sincroniza. Por eso **el venv no debe vivir
+> dentro de una carpeta de OneDrive**. Si la carpeta del proyecto está en OneDrive,
+> crear el venv en la ruta local `%LOCALAPPDATA%\CPower_Sync_Sales\venv`
+> (o definir la variable de entorno `CPOWER_VENV` apuntando a otro venv local).
+> Los `.bat` resuelven el Python en este orden: `venv\` junto al script →
+> `%CPOWER_VENV%` → `%LOCALAPPDATA%\CPower_Sync_Sales\venv`. En el servidor de
+> producción (sin OneDrive) se puede seguir usando `venv\` junto al script.
+
+Crear el venv fuera de OneDrive (solo si no existe):
+
+```
+python -m venv "%LOCALAPPDATA%\CPower_Sync_Sales\venv"
+"%LOCALAPPDATA%\CPower_Sync_Sales\venv\Scripts\python.exe" -m pip install --no-index --find-links wheels mysql-connector-python python-dotenv openpyxl
+```
+
 ## Requisitos
 
 1. **Git instalado** en el equipo de producción. Verificar con:
